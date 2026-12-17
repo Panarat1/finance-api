@@ -1,0 +1,3 @@
+# Finance API
+Node.js 22+, NestJS, yahoo-finance2. Run `npm install`, `npm run build`, `npm start`. Swagger: http://localhost:3000/docs.
+Deploy: push this folder to your GitHub repository, sign in to Render, create a Blueprint and select the repository (render.yaml). Verify /api/health and /api/gold on the assigned HTTPS domain. Free hosting may sleep or change terms. Yahoo Finance is unofficial and may throttle or delay data; GC=F is futures, not spot XAUUSD. Check data licensing before public redistribution. CORS_ORIGIN optionally restricts allowed browser origins. Add authentication/rate limiting before high-traffic public use.
