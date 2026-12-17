@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { Module, Controller, Get, Param, Injectable, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { Module, Controller, Get, Header, Param, Injectable, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { ApiOperation, SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 type ChartMeta = {symbol:string;regularMarketPrice?:number;currency?:string;regularMarketDayHigh?:number;regularMarketDayLow?:number;regularMarketTime?:number;chartPreviousClose?:number;previousClose?:number};
@@ -78,7 +78,20 @@ class FinanceController {
  @Get('gold/spot') spot(){return this.service.market('XAU');}
  @ApiOperation({summary:'Gold futures (GC=F) from Yahoo Finance'})
  @Get(['gold','gold/futures']) futures(){return this.service.quote('GC=F');}
- @Get('btc') btc(){return this.service.quote('BTC-USD').catch(()=>this.service.market('BTC'));}
+ @Get('btc')
+ @Header('Content-Type','text/plain; charset=utf-8')
+ @Header('Cache-Control','no-store')
+ @ApiOperation({summary:'BTC/USD in Thai with Bangkok quote time. For JSON use /api/btc/json.'})
+ async btc(){
+   const q=await this.btcJson() as {price:number;updatedAt:string|null};
+   if(!Number.isFinite(q.price)) throw new ServiceUnavailableException('BTC price unavailable');
+   const price=q.price.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+   const time=q.updatedAt && Number.isFinite(Date.parse(q.updatedAt))
+     ? ' ตอน '+new Date(q.updatedAt).toLocaleTimeString('en-GB',{timeZone:'Asia/Bangkok',hour12:false})+' น. (เวลาไทย)'
+     : ' (ไม่ระบุเวลาอัปเดต)';
+   return 'BTC ตอนนี้ราคา '+price+' USD'+time;
+ }
+ @Get('btc/json') btcJson(){return this.service.quote('BTC-USD').catch(()=>this.service.market('BTC'));}
  @Get('eth') eth(){return this.service.quote('ETH-USD').catch(()=>this.service.market('ETH'));}
  @Get('stock/:symbol') stock(@Param('symbol') symbol:string){return this.service.quote(symbol);}
  @Get('history/:symbol') history(@Param('symbol') symbol:string){return this.service.history(symbol);}
