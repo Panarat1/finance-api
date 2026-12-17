@@ -1,6 +1,5 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 type Price = {
-  session?: string;
   price: number;
   currency: string | null;
   updatedAt: string | null;

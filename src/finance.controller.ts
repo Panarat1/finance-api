@@ -1,4 +1,4 @@
-import { Controller, Get, Param } from '@nestjs/common';
+import { Controller, Get, Inject, Param } from '@nestjs/common';
 import { FinanceService } from './finance.service.js';
 import { renderPrice, renderHistory } from './format.js';
 import { TextRoute } from './text-route.js';
@@ -6,7 +6,9 @@ import { TextRoute } from './text-route.js';
 // ทุกเส้นทางด้านล่างขึ้นต้นด้วย /api
 @Controller('api')
 export class FinanceController {
-  constructor(private readonly service: FinanceService) {}
+  constructor(
+    @Inject(FinanceService) private readonly service: FinanceService,
+  ) {}
 
   @Get('health')
   health() {

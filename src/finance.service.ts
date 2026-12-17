@@ -1,27 +1,23 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { cached } from './cache.js';
 
+const requestHeaders = {
+  Accept: 'application/json',
+  'User-Agent': 'FinanceAPI/1.0 (https://finance-api-5tw6.onrender.com/docs)',
+};
+
 // รูปแบบข้อมูลที่ใช้จาก Yahoo Finance
 type ChartMeta = {
-  symbol: string;
   regularMarketPrice?: number;
   currency?: string;
-  regularMarketDayHigh?: number;
-  regularMarketDayLow?: number;
   regularMarketTime?: number;
-  chartPreviousClose?: number;
-  previousClose?: number;
 };
 type ChartResult = {
   meta: ChartMeta;
   timestamp?: number[];
   indicators?: {
     quote?: Array<{
-      open?: Array<number | null>;
-      high?: Array<number | null>;
-      low?: Array<number | null>;
       close?: Array<number | null>;
-      volume?: Array<number | null>;
     }>;
   };
 };
@@ -57,11 +53,7 @@ export class FinanceService {
     url.searchParams.set('range', range);
     url.searchParams.set('interval', interval);
     const response = await fetch(url, {
-      headers: {
-        Accept: 'application/json',
-        'User-Agent':
-          'FinanceAPI/1.0 (https://finance-api-5tw6.onrender.com/docs)',
-      },
+      headers: requestHeaders,
       signal: AbortSignal.timeout(15000),
     });
     if (!response.ok) {
@@ -84,16 +76,11 @@ export class FinanceService {
     return symbol.toUpperCase();
   }
   // ใช้ Gold API สำหรับทอง Spot และเป็นแหล่งสำรองของ Bitcoin
-  private async market(asset: 'XAU' | 'BTC') {
-    const symbol = asset === 'XAU' ? 'XAUUSD' : asset + '-USD';
-    return cached('market:' + symbol, 30, async () => {
+  private market(asset: 'XAU' | 'BTC') {
+    return cached('market:' + asset, 30, async () => {
       const response = await fetch('https://api.gold-api.com/price/' + asset, {
         signal: AbortSignal.timeout(18000),
-        headers: {
-          Accept: 'application/json',
-          'User-Agent':
-            'FinanceAPI/1.0 (https://finance-api-5tw6.onrender.com/docs)',
-        },
+        headers: requestHeaders,
       });
       if (!response.ok) throw new Error('Gold API HTTP ' + response.status);
       const dataRow = (await response.json()) as {
@@ -111,16 +98,9 @@ export class FinanceService {
       )
         throw new Error('Unexpected price data');
       return {
-        symbol,
         price: dataRow.price,
         currency: 'USD',
-        change: null,
-        changePercent: null,
-        high: null,
-        low: null,
-        updatedAt: new Date(dataRow.updatedAt).toISOString(),
-        source: 'Gold API (gold-api.com)',
-        instrument: asset === 'XAU' ? 'Gold Spot' : 'Bitcoin',
+        updatedAt: dataRow.updatedAt,
       };
     });
   }
@@ -141,12 +121,10 @@ export class FinanceService {
         {
           price: Number(dataRow.last_trade_price),
           time: Date.parse(dataRow.venue_last_trade_time),
-          session: 'regular',
         },
         {
           price: Number(dataRow.last_non_reg_trade_price),
           time: Date.parse(dataRow.venue_last_non_reg_trade_time),
-          session: 'extended',
         },
       ].filter(
         (t) =>
@@ -155,16 +133,9 @@ export class FinanceService {
       const last = trades.sort((a, b) => b.time - a.time)[0];
       if (!last) throw new Error('Missing trade');
       return {
-        symbol: 'NVDA',
         price: last.price,
         currency: 'USD',
-        session: last.session,
         updatedAt: new Date(last.time).toISOString(),
-        source: 'Robinhood',
-        change: null,
-        changePercent: null,
-        high: null,
-        low: null,
       };
     }).catch(() => this.quote('NVDA'));
   }
@@ -174,22 +145,12 @@ export class FinanceService {
       const dataRow = chart.meta;
       const price = dataRow.regularMarketPrice ?? null;
       if (price === null) throw new Error('Yahoo returned no quote');
-      const previous = dataRow.chartPreviousClose ?? dataRow.previousClose;
-      const change = typeof previous === 'number' ? price - previous : null;
       return {
-        symbol: dataRow.symbol,
         price,
         currency: dataRow.currency ?? null,
-        change,
-        changePercent:
-          change !== null && previous ? (change / previous) * 100 : null,
-        high: dataRow.regularMarketDayHigh ?? null,
-        low: dataRow.regularMarketDayLow ?? null,
         updatedAt: dataRow.regularMarketTime
           ? new Date(dataRow.regularMarketTime * 1000).toISOString()
           : null,
-        source: 'Yahoo Finance',
-        instrument: symbol === 'GC=F' ? 'Gold Futures' : undefined,
       };
     });
   }
@@ -219,27 +180,20 @@ export class FinanceService {
           )
           .sort((a, b) => a[0] - b[0])
           .slice(-30)
-          .map(([t, low, high, open, close, volume]) => ({
-            date: new Date(t * 1000).toISOString(),
-            open,
-            high,
-            low,
-            close,
-            volume,
+          // Coinbase เก็บเวลาไว้ช่องแรกและราคาปิดไว้ช่องที่ 5
+          .map((bar) => ({
+            date: new Date(bar[0] * 1000).toISOString(),
+            close: bar[4],
           }));
         if (!quotes.length) throw error;
-        return { symbol, interval: '1d', quotes, source: 'Coinbase Exchange' };
+        return { symbol, quotes };
       }
       const dataRow = data.indicators?.quote?.[0];
       const quotes = (data.timestamp ?? []).map((t, i) => ({
         date: new Date(t * 1000).toISOString(),
-        open: dataRow?.open?.[i] ?? null,
-        high: dataRow?.high?.[i] ?? null,
-        low: dataRow?.low?.[i] ?? null,
         close: dataRow?.close?.[i] ?? null,
-        volume: dataRow?.volume?.[i] ?? null,
       }));
-      return { symbol, interval: '1d', quotes };
+      return { symbol, quotes };
     });
   }
 }

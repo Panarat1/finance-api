@@ -20,7 +20,7 @@ async function bootstrap() {
     .setDescription(
       'Price and history routes show Thai text. /api/gold returns futures. /api/gold/spot returns XAUUSD. Gold API provides spot and backup BTC prices. NVDA includes extended hours via Robinhood with Yahoo regular-session fallback. Yahoo provides futures, stocks and history.',
     )
-    .setVersion('4.0.0')
+    .setVersion('4.0.1')
     .build();
   const docs = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('docs', app, docs);

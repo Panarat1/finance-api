@@ -7,7 +7,7 @@ import {
   Get,
   Header,
 } from '@nestjs/common';
-// ใช้กับ URL ที่แสดงข้อความไทยเท่านั้น ส่วน /json ใช้รูปแบบปกติของ NestJS
+// ส่งข้อความผิดพลาดภาษาไทยสำหรับหน้าราคาและประวัติ
 @Catch(HttpException)
 class TextError {
   catch(err: HttpException, host: ArgumentsHost) {
