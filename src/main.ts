@@ -26,7 +26,7 @@ class FinanceService {
   }
   private cache = new Map<string,{expires:number,value:unknown}>();
   private pending = new Map<string,Promise<unknown>>();
-  private validate(symbol:string) { if (!/^[A-Z0-9.^=\-]{1,24}$/i.test(symbol)) throw new BadRequestException('Invalid symbol'); return symbol.toUpperCase(); }
+  private validate(symbol:string) { if (!/^[A-Z0-9.^=\-]{1,24}$/i.test(symbol)) throw new BadRequestException('Invalid symbol'); if (/^(?:ETH|ETHEREUM)(?:$|-|USD|BTC|EUR|THB)/i.test(symbol)) throw new BadRequestException('Unsupported symbol'); return symbol.toUpperCase(); }
   private async cached(key:string, ttl:number, load:()=>Promise<unknown>) {
     const hit=this.cache.get(key); if(hit && hit.expires>Date.now()) return hit.value;
     const running=this.pending.get(key); if(running) return running;
@@ -34,7 +34,7 @@ class FinanceService {
     const task=(async()=>{try { const value=await load(); if(this.cache.size>=500) this.cache.delete(this.cache.keys().next().value!); this.cache.set(key,{expires:Date.now()+ttl,value}); return value; } catch { throw new ServiceUnavailableException('Market data unavailable'); } finally { this.pending.delete(key); }})();
     this.pending.set(key,task); return task;
   }
-  async market(asset:'XAU'|'BTC'|'ETH') {
+  async market(asset:'XAU'|'BTC') {
     const symbol=asset==='XAU'?'XAUUSD':asset+'-USD';
     return this.cached('market:'+symbol,30000,async()=>{
       const response=await fetch('https://api.gold-api.com/price/'+asset,{
@@ -47,7 +47,7 @@ class FinanceService {
         throw new Error('Unexpected price data');
       return {symbol,price:q.price,currency:'USD',change:null,changePercent:null,high:null,low:null,
         updatedAt:new Date(q.updatedAt).toISOString(),source:'Gold API (gold-api.com)',
-        instrument:asset==='XAU'?'Gold Spot':asset==='BTC'?'Bitcoin':'Ethereum'};
+        instrument:asset==='XAU'?'Gold Spot':'Bitcoin'};
     });
   }
   quote(raw:string) {
@@ -67,7 +67,7 @@ class FinanceService {
       let data:ChartResult;
       try { data=await this.chart(symbol,'1mo','1d'); }
       catch (error) {
-        if(symbol!=='BTC-USD' && symbol!=='ETH-USD') throw error;
+        if(symbol!=='BTC-USD') throw error;
         const res=await fetch('https://api.exchange.coinbase.com/products/'+symbol+'/candles?granularity=86400',{signal:AbortSignal.timeout(12000)});
         if(!res.ok) throw error;
         const bars=await res.json() as number[][];
@@ -126,8 +126,6 @@ class FinanceController {
 
  @TextRoute('btc') async btc(){return renderPrice('BTC',await this.btcJson());}
  @Get('btc/json') btcJson(){return this.service.quote('BTC-USD').catch(()=>this.service.market('BTC'));}
- @TextRoute('eth') async eth(){return renderPrice('ETH',await this.ethJson());}
- @Get('eth/json') ethJson(){return this.service.quote('ETH-USD').catch(()=>this.service.market('ETH'));}
 
  @TextRoute('stock/:symbol') async stock(@Param('symbol') symbol:string){
    return renderPrice(symbol.toUpperCase(),await this.stockJson(symbol));
@@ -135,7 +133,6 @@ class FinanceController {
  @Get('stock/:symbol/json') stockJson(@Param('symbol') symbol:string){
    switch(symbol.toUpperCase()){
      case 'BTC-USD':return this.btcJson();
-     case 'ETH-USD':return this.ethJson();
      case 'XAUUSD':return this.spotJson();
      default:return this.service.quote(symbol);
    }
@@ -152,4 +149,4 @@ class FinanceController {
  @Get('health') health(){return {status:'ok'};}
 }
 @Module({controllers:[FinanceController],providers:[FinanceService]}) class AppModule{}
-async function bootstrap(){const app=await NestFactory.create(AppModule);app.enableCors({origin:process.env.CORS_ORIGIN?.split(',')??'*',methods:['GET']});SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,new DocumentBuilder().setTitle('Finance API').setDescription('Price and history routes show Thai text. Append /json for structured data. /api/gold returns futures. /api/gold/spot returns XAUUSD. Gold API provides spot and backup crypto prices. Yahoo provides futures, stocks and history. Missing statistics are null.').setVersion('3.0').build()));await app.listen(Number(process.env.PORT??3000),'0.0.0.0');} bootstrap();
+async function bootstrap(){const app=await NestFactory.create(AppModule);app.enableCors({origin:process.env.CORS_ORIGIN?.split(',')??'*',methods:['GET']});SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,new DocumentBuilder().setTitle('Finance API').setDescription('Price and history routes show Thai text. Append /json for structured data. /api/gold returns futures. /api/gold/spot returns XAUUSD. Gold API provides spot and backup BTC prices. Yahoo provides futures, stocks and history. Missing statistics are null.').setVersion('3.0').build()));await app.listen(Number(process.env.PORT??3000),'0.0.0.0');} bootstrap();
