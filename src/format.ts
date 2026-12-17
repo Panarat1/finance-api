@@ -34,7 +34,6 @@ export function renderPrice(name: string, quote: Price) {
   }
   if (name === 'NVDA') {
     label = 'ราคาล่าสุด';
-    if (quote.session === 'extended') time += ' นอกเวลาตลาด';
   }
   const currency = quote.currency ? ' ' + quote.currency : '';
   return `${name} ${label} ${money(quote.price)}${currency}${time}`;
