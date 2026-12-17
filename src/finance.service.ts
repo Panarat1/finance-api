@@ -154,40 +154,15 @@ export class FinanceService {
       };
     });
   }
-  // เก็บข้อมูลรายวัน 5 นาที ถ้า Yahoo ใช้ไม่ได้ให้ลอง Coinbase เฉพาะ BTC
   history(raw: string) {
     const symbol = this.validate(raw);
+    // BTC แสดงเฉพาะราคาปัจจุบัน
+    if (/^BTC(?:$|-|USD|THB)/.test(symbol)) {
+      throw new BadRequestException('BTC history is disabled');
+    }
+
     return cached('h:' + symbol, 300, async () => {
-      let data: ChartResult;
-      try {
-        data = await this.chart(symbol, '1mo', '1d');
-      } catch (error) {
-        if (symbol !== 'BTC-USD') throw error;
-        const res = await fetch(
-          'https://api.exchange.coinbase.com/products/' +
-            symbol +
-            '/candles?granularity=86400',
-          { signal: AbortSignal.timeout(12000) },
-        );
-        if (!res.ok) throw error;
-        const bars = (await res.json()) as number[][];
-        const quotes = bars
-          .filter(
-            (b) =>
-              b.length >= 6 &&
-              b.every(Number.isFinite) &&
-              (b[0] + 86400) * 1000 <= Date.now(),
-          )
-          .sort((a, b) => a[0] - b[0])
-          .slice(-30)
-          // Coinbase เก็บเวลาไว้ช่องแรกและราคาปิดไว้ช่องที่ 5
-          .map((bar) => ({
-            date: new Date(bar[0] * 1000).toISOString(),
-            close: bar[4],
-          }));
-        if (!quotes.length) throw error;
-        return { symbol, quotes };
-      }
+      const data = await this.chart(symbol, '1mo', '1d');
       const dataRow = data.indicators?.quote?.[0];
       const quotes = (data.timestamp ?? []).map((t, i) => ({
         date: new Date(t * 1000).toISOString(),
