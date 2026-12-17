@@ -1,0 +1,23 @@
+meta {
+  name: Bitcoin History - JSON
+  type: http
+  seq: 11
+}
+
+get {
+  url: {{baseUrl}}/api/history/BTC-USD/json
+  body: none
+  auth: none
+}
+
+tests {
+  test("HTTP 200", () => {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Validate response", () => {
+    const body = res.getBody();
+    expect(body.symbol).to.equal("BTC-USD");
+    expect(body.quotes).to.be.an("array").that.is.not.empty;
+    expect(body.quotes.some(q => Number.isFinite(q.close))).to.equal(true);
+  });
+}

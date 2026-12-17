@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "Finance API",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}

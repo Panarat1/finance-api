@@ -1,0 +1,22 @@
+meta {
+  name: NVIDIA - Thai
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/nvda
+  body: none
+  auth: none
+}
+
+tests {
+  test("HTTP 200", () => {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Validate response", () => {
+    const body = res.getBody();
+    expect(body).to.include("NVDA");
+    expect(body).to.include("เวลาไทย");
+  });
+}

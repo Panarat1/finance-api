@@ -1,0 +1,21 @@
+meta {
+  name: Bitcoin History - Thai
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/api/history/BTC-USD
+  body: none
+  auth: none
+}
+
+tests {
+  test("HTTP 200", () => {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Validate response", () => {
+    const body = res.getBody();
+    expect(body).to.include("BTC-USD ราคา");
+  });
+}
