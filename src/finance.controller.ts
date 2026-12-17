@@ -15,35 +15,35 @@ export class FinanceController {
     return { status: 'ok' };
   }
 
+  private async showPrice(symbol: string, name = symbol) {
+    const data = await this.service.getPrice(symbol);
+    return renderPrice(name, data);
+  }
+
   @TextRoute('btc')
-  async btc() {
-    const data = await this.service.getPrice('BTC-USD');
-    return renderPrice('BTC', data);
+  btc() {
+    return this.showPrice('BTC-USD', 'BTC');
   }
 
   @TextRoute('gold/spot')
-  async spot() {
-    const data = await this.service.getPrice('XAUUSD');
-    return renderPrice('ทองคำ Spot (XAUUSD)', data);
+  spot() {
+    return this.showPrice('XAUUSD', 'ทองคำ Spot (XAUUSD)');
   }
 
   @TextRoute(['gold', 'gold/futures'])
-  async futures() {
-    const data = await this.service.getPrice('GC=F');
-    return renderPrice('ทองคำ Futures (GC=F)', data);
+  futures() {
+    return this.showPrice('GC=F', 'ทองคำ Futures (GC=F)');
   }
 
   @TextRoute('nvda')
-  async nvda() {
-    const data = await this.service.getPrice('NVDA');
-    return renderPrice('NVDA', data);
+  nvda() {
+    return this.showPrice('NVDA');
   }
 
   // เช่น /api/stock/NVDA จะได้ symbol เป็น NVDA
   @TextRoute('stock/:symbol')
-  async stock(@Param('symbol') symbol: string) {
-    const data = await this.service.getPrice(symbol);
-    return renderPrice(symbol.toUpperCase(), data);
+  stock(@Param('symbol') symbol: string) {
+    return this.showPrice(symbol.toUpperCase());
   }
 
   @TextRoute('history/:symbol')

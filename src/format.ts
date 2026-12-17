@@ -2,11 +2,11 @@ import { ServiceUnavailableException } from '@nestjs/common';
 type Price = {
   price: number;
   currency: string | null;
-  updatedAt: string | null;
+  updatedAt: Date | null;
 };
 type HistoryData = {
   symbol: string;
-  quotes: Array<{ date: string; close: number | null }>;
+  quotes: Array<{ date: Date; close: number | null }>;
 };
 const bangkok = { timeZone: 'Asia/Bangkok' };
 function money(n: number) {
@@ -18,7 +18,7 @@ function money(n: number) {
 // ใช้เวลาของราคาที่ได้รับ ไม่ใช้เวลาที่ผู้ใช้เปิดหน้าเว็บ
 export function renderPrice(name: string, quote: Price) {
   if (!Number.isFinite(quote.price)) throw new ServiceUnavailableException();
-  const date = quote.updatedAt ? new Date(quote.updatedAt) : null;
+  const date = quote.updatedAt;
   let time = ' (ไม่ระบุเวลาอัปเดต)';
   let label = 'ตอนนี้ราคา';
   if (date && Number.isFinite(date.getTime())) {
@@ -44,7 +44,7 @@ export function renderHistory(data: HistoryData) {
   for (let i = data.quotes.length - 1; i >= 0; i--) {
     const item = data.quotes[i];
     if (item.close === null || !Number.isFinite(item.close)) continue;
-    const day = new Date(item.date).toLocaleDateString('en-GB', bangkok);
+    const day = item.date.toLocaleDateString('en-GB', bangkok);
     lines.push(`${day} ${data.symbol} ราคา ${money(item.close)}`);
   }
   if (lines.length === 0) throw new ServiceUnavailableException();

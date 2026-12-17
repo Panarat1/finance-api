@@ -24,20 +24,29 @@ type ChartResult = {
 
 @Injectable()
 export class FinanceService {
-  // เลือกแหล่งข้อมูลตามชื่อสินทรัพย์
-  async getPrice(raw: string) {
+  // เก็บราคาสุดท้าย 30 วินาที รวมถึงราคาจากแหล่งสำรอง
+  getPrice(raw: string) {
     const symbol = this.validate(raw);
+    return cached('price:' + symbol, 30, () => this.loadPrice(symbol));
+  }
+
+  private async loadPrice(symbol: string) {
     if (symbol === 'XAUUSD') return this.market('XAU');
-    if (symbol === 'NVDA') return this.nvda();
-    if (symbol === 'BTC-USD') {
+    if (symbol === 'NVDA') {
       try {
-        return await this.quote(symbol);
+        return await this.nvda();
       } catch {
-        return this.market('BTC');
+        return this.quote(symbol);
       }
     }
-    return this.quote(symbol);
+    try {
+      return await this.quote(symbol);
+    } catch (error) {
+      if (symbol !== 'BTC-USD') throw error;
+      return this.market('BTC');
+    }
   }
+
   // เมื่อ Yahoo จำกัดคำขอ ให้พัก 1 นาทีก่อนลองอีกครั้ง
   private retryAfter = 0;
   private async chart(
@@ -68,6 +77,7 @@ export class FinanceService {
     if (!result?.meta) throw new Error('Yahoo returned no market data');
     return result;
   }
+
   private validate(symbol: string) {
     if (!/^[A-Z0-9.^=\-]{1,24}$/i.test(symbol))
       throw new BadRequestException('Invalid symbol');
@@ -75,85 +85,81 @@ export class FinanceService {
       throw new BadRequestException('Unsupported symbol');
     return symbol.toUpperCase();
   }
+
   // ใช้ Gold API สำหรับทอง Spot และเป็นแหล่งสำรองของ Bitcoin
-  private market(asset: 'XAU' | 'BTC') {
-    return cached('market:' + asset, 30, async () => {
-      const response = await fetch('https://api.gold-api.com/price/' + asset, {
-        signal: AbortSignal.timeout(18000),
-        headers: requestHeaders,
-      });
-      if (!response.ok) throw new Error('Gold API HTTP ' + response.status);
-      const dataRow = (await response.json()) as {
-        price: number;
-        symbol: string;
-        updatedAt: string;
-        currency?: string;
-      };
-      if (
-        dataRow.symbol !== asset ||
-        (dataRow.currency && dataRow.currency !== 'USD') ||
-        !Number.isFinite(dataRow.price) ||
-        dataRow.price <= 0 ||
-        !Number.isFinite(Date.parse(dataRow.updatedAt))
-      )
-        throw new Error('Unexpected price data');
-      return {
-        price: dataRow.price,
-        currency: 'USD',
-        updatedAt: dataRow.updatedAt,
-      };
+  private async market(asset: 'XAU' | 'BTC') {
+    const response = await fetch('https://api.gold-api.com/price/' + asset, {
+      signal: AbortSignal.timeout(18000),
+      headers: requestHeaders,
     });
+    if (!response.ok) throw new Error('Gold API HTTP ' + response.status);
+    const dataRow = (await response.json()) as {
+      price: number;
+      symbol: string;
+      updatedAt: string;
+      currency?: string;
+    };
+    if (
+      dataRow.symbol !== asset ||
+      (dataRow.currency && dataRow.currency !== 'USD') ||
+      !Number.isFinite(dataRow.price) ||
+      dataRow.price <= 0 ||
+      !Number.isFinite(Date.parse(dataRow.updatedAt))
+    )
+      throw new Error('Unexpected price data');
+    return {
+      price: dataRow.price,
+      currency: 'USD',
+      updatedAt: new Date(dataRow.updatedAt),
+    };
   }
+
   // เลือกรายการซื้อขายล่าสุดจากทั้งในและนอกเวลาตลาด
-  private nvda() {
-    return cached('nvda:latest', 30, async () => {
-      const res = await fetch(
-        'https://api.robinhood.com/marketdata/quotes/NVDA/',
-        {
-          headers: { Accept: 'application/json' },
-          signal: AbortSignal.timeout(12000),
-        },
-      );
-      if (!res.ok) throw new Error('NVDA quote unavailable');
-      const dataRow = (await res.json()) as Record<string, string>;
-      if (dataRow.symbol !== 'NVDA') throw new Error('Unexpected instrument');
-      const trades = [
-        {
-          price: Number(dataRow.last_trade_price),
-          time: Date.parse(dataRow.venue_last_trade_time),
-        },
-        {
-          price: Number(dataRow.last_non_reg_trade_price),
-          time: Date.parse(dataRow.venue_last_non_reg_trade_time),
-        },
-      ].filter(
-        (t) =>
-          Number.isFinite(t.price) && t.price > 0 && Number.isFinite(t.time),
-      );
-      const last = trades.sort((a, b) => b.time - a.time)[0];
-      if (!last) throw new Error('Missing trade');
-      return {
-        price: last.price,
-        currency: 'USD',
-        updatedAt: new Date(last.time).toISOString(),
-      };
-    }).catch(() => this.quote('NVDA'));
+  private async nvda() {
+    const res = await fetch(
+      'https://api.robinhood.com/marketdata/quotes/NVDA/',
+      {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(12000),
+      },
+    );
+    if (!res.ok) throw new Error('NVDA quote unavailable');
+    const dataRow = (await res.json()) as Record<string, string>;
+    if (dataRow.symbol !== 'NVDA') throw new Error('Unexpected instrument');
+    const trades = [
+      {
+        price: Number(dataRow.last_trade_price),
+        time: Date.parse(dataRow.venue_last_trade_time),
+      },
+      {
+        price: Number(dataRow.last_non_reg_trade_price),
+        time: Date.parse(dataRow.venue_last_non_reg_trade_time),
+      },
+    ].filter(
+      (t) => Number.isFinite(t.price) && t.price > 0 && Number.isFinite(t.time),
+    );
+    const last = trades.sort((a, b) => b.time - a.time)[0];
+    if (!last) throw new Error('Missing trade');
+    return {
+      price: last.price,
+      currency: 'USD',
+      updatedAt: new Date(last.time),
+    };
   }
-  private quote(symbol: string) {
-    return cached('q:' + symbol, 30, async () => {
-      const chart = await this.chart(symbol, '1d', '5m');
-      const dataRow = chart.meta;
-      const price = dataRow.regularMarketPrice ?? null;
-      if (price === null) throw new Error('Yahoo returned no quote');
-      return {
-        price,
-        currency: dataRow.currency ?? null,
-        updatedAt: dataRow.regularMarketTime
-          ? new Date(dataRow.regularMarketTime * 1000).toISOString()
-          : null,
-      };
-    });
+
+  private async quote(symbol: string) {
+    const { meta: dataRow } = await this.chart(symbol, '1d', '5m');
+    const price = dataRow.regularMarketPrice ?? null;
+    if (price === null) throw new Error('Yahoo returned no quote');
+    return {
+      price,
+      currency: dataRow.currency ?? null,
+      updatedAt: dataRow.regularMarketTime
+        ? new Date(dataRow.regularMarketTime * 1000)
+        : null,
+    };
   }
+
   history(raw: string) {
     const symbol = this.validate(raw);
     // BTC แสดงเฉพาะราคาปัจจุบัน
@@ -165,7 +171,7 @@ export class FinanceService {
       const data = await this.chart(symbol, '1mo', '1d');
       const dataRow = data.indicators?.quote?.[0];
       const quotes = (data.timestamp ?? []).map((t, i) => ({
-        date: new Date(t * 1000).toISOString(),
+        date: new Date(t * 1000),
         close: dataRow?.close?.[i] ?? null,
       }));
       return { symbol, quotes };
