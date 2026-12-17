@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { Module, Controller, Get, Param, Injectable, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import { ApiOperation, SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 type ChartMeta = {symbol:string;regularMarketPrice?:number;currency?:string;regularMarketDayHigh?:number;regularMarketDayLow?:number;regularMarketTime?:number;chartPreviousClose?:number;previousClose?:number};
 type ChartResult = {meta:ChartMeta;timestamp?:number[];indicators?:{quote?:Array<{open?:Array<number|null>;high?:Array<number|null>;low?:Array<number|null>;close?:Array<number|null>;volume?:Array<number|null>}>}};
 
@@ -13,7 +13,7 @@ class FinanceService {
     const url = new URL('https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(symbol));
     url.searchParams.set('range',range);
     url.searchParams.set('interval',interval);
-    const response = await fetch(url,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(15000)});
+    const response = await fetch(url,{headers:{Accept:'application/json','User-Agent':'FinanceAPI/1.0 (https://finance-api-5tw6.onrender.com/docs)'},signal:AbortSignal.timeout(15000)});
     if(!response.ok) {
       console.warn('Yahoo chart HTTP', response.status);
       if(response.status===429) this.retryAfter=Date.now()+60000;
@@ -31,8 +31,24 @@ class FinanceService {
     const hit=this.cache.get(key); if(hit && hit.expires>Date.now()) return hit.value;
     const running=this.pending.get(key); if(running) return running;
     if(this.pending.size>=20) throw new ServiceUnavailableException('Too many upstream requests');
-    const task=(async()=>{try { const value=await load(); if(this.cache.size>=500) this.cache.delete(this.cache.keys().next().value!); this.cache.set(key,{expires:Date.now()+ttl,value}); return value; } catch { throw new ServiceUnavailableException('Yahoo Finance data unavailable'); } finally { this.pending.delete(key); }})();
+    const task=(async()=>{try { const value=await load(); if(this.cache.size>=500) this.cache.delete(this.cache.keys().next().value!); this.cache.set(key,{expires:Date.now()+ttl,value}); return value; } catch { throw new ServiceUnavailableException('Market data unavailable'); } finally { this.pending.delete(key); }})();
     this.pending.set(key,task); return task;
+  }
+  async market(asset:'XAU'|'BTC'|'ETH') {
+    const symbol=asset==='XAU'?'XAUUSD':asset+'-USD';
+    return this.cached('market:'+symbol,30000,async()=>{
+      const response=await fetch('https://api.gold-api.com/price/'+asset,{
+        signal:AbortSignal.timeout(18000),headers:{Accept:'application/json','User-Agent':'FinanceAPI/1.0 (https://finance-api-5tw6.onrender.com/docs)'}
+      });
+      if(!response.ok) throw new Error('Gold API HTTP '+response.status);
+      const q=await response.json() as {price:number;symbol:string;updatedAt:string;currency?:string};
+      if(q.symbol!==asset || (q.currency && q.currency!=='USD') ||
+         !Number.isFinite(q.price) || q.price<=0 || !Number.isFinite(Date.parse(q.updatedAt)))
+        throw new Error('Unexpected price data');
+      return {symbol,price:q.price,currency:'USD',change:null,changePercent:null,high:null,low:null,
+        updatedAt:new Date(q.updatedAt).toISOString(),source:'Gold API (gold-api.com)',
+        instrument:asset==='XAU'?'Gold Spot':asset==='BTC'?'Bitcoin':'Ethereum'};
+    });
   }
   quote(raw:string) {
     const symbol=this.validate(raw);
@@ -58,12 +74,15 @@ class FinanceService {
 @Controller('api')
 class FinanceController {
  constructor(private readonly service:FinanceService){}
- @Get('gold') gold(){return this.service.quote('GC=F');}
- @Get('btc') btc(){return this.service.quote('BTC-USD');}
- @Get('eth') eth(){return this.service.quote('ETH-USD');}
+ @ApiOperation({summary:'Gold spot (XAUUSD), USD per troy ounce. Use /api/gold/futures for GC=F.'})
+ @Get('gold/spot') spot(){return this.service.market('XAU');}
+ @ApiOperation({summary:'Gold futures (GC=F) from Yahoo Finance'})
+ @Get(['gold','gold/futures']) futures(){return this.service.quote('GC=F');}
+ @Get('btc') btc(){return this.service.quote('BTC-USD').catch(()=>this.service.market('BTC'));}
+ @Get('eth') eth(){return this.service.quote('ETH-USD').catch(()=>this.service.market('ETH'));}
  @Get('stock/:symbol') stock(@Param('symbol') symbol:string){return this.service.quote(symbol);}
  @Get('history/:symbol') history(@Param('symbol') symbol:string){return this.service.history(symbol);}
  @Get('health') health(){return {status:'ok'};}
 }
 @Module({controllers:[FinanceController],providers:[FinanceService]}) class AppModule{}
-async function bootstrap(){const app=await NestFactory.create(AppModule);app.enableCors({origin:process.env.CORS_ORIGIN?.split(',')??'*',methods:['GET']});SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,new DocumentBuilder().setTitle('Finance API').setVersion('1.0').build()));await app.listen(Number(process.env.PORT??3000),'0.0.0.0');} bootstrap();
+async function bootstrap(){const app=await NestFactory.create(AppModule);app.enableCors({origin:process.env.CORS_ORIGIN?.split(',')??'*',methods:['GET']});SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,new DocumentBuilder().setTitle('Finance API').setDescription('/api/gold returns futures. /api/gold/spot returns XAUUSD. Gold API provides spot and backup crypto prices. Yahoo provides futures, stocks and history. Missing statistics are null.').setVersion('2.0').build()));await app.listen(Number(process.env.PORT??3000),'0.0.0.0');} bootstrap();
