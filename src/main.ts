@@ -50,6 +50,24 @@ class FinanceService {
         instrument:asset==='XAU'?'Gold Spot':'Bitcoin'};
     });
   }
+  nvda() {
+    return this.cached('nvda:latest',30000,async()=>{
+      const res=await fetch('https://api.robinhood.com/marketdata/quotes/NVDA/',{
+        headers:{Accept:'application/json'},signal:AbortSignal.timeout(12000)
+      });
+      if(!res.ok) throw new Error('NVDA quote unavailable');
+      const q=await res.json() as Record<string,string>;
+      if(q.symbol!=='NVDA') throw new Error('Unexpected instrument');
+      const trades=[
+        {price:Number(q.last_trade_price),time:Date.parse(q.venue_last_trade_time),session:'regular'},
+        {price:Number(q.last_non_reg_trade_price),time:Date.parse(q.venue_last_non_reg_trade_time),session:'extended'}
+      ].filter(t=>Number.isFinite(t.price)&&t.price>0&&Number.isFinite(t.time));
+      const last=trades.sort((a,b)=>b.time-a.time)[0];
+      if(!last) throw new Error('Missing trade');
+      return {symbol:'NVDA',price:last.price,currency:'USD',session:last.session,
+        updatedAt:new Date(last.time).toISOString(),source:'Robinhood',change:null,changePercent:null,high:null,low:null};
+    }).catch(()=>this.quote('NVDA'));
+  }
   quote(raw:string) {
     const symbol=this.validate(raw);
     return this.cached('q:'+symbol,30000,async()=>{
@@ -100,6 +118,10 @@ function renderPrice(name:string, data:unknown) {
     if(!today) label='ราคาล่าสุด';
     time=(today?'':' วันที่ '+day)+' ตอน '+date.toLocaleTimeString('en-GB',bangkok)+' น. (เวลาไทย)';
   }
+  if(name==='NVDA'){
+    label='ราคาล่าสุด';
+    if((data as {session?:string}).session==='extended') time+=' นอกเวลาตลาด';
+  }
   return name+' '+label+' '+money(q.price)+(q.currency?' '+q.currency:'')+time;
 }
 
@@ -127,11 +149,14 @@ class FinanceController {
  @TextRoute('btc') async btc(){return renderPrice('BTC',await this.btcJson());}
  @Get('btc/json') btcJson(){return this.service.quote('BTC-USD').catch(()=>this.service.market('BTC'));}
 
+ @TextRoute('nvda') async nvda(){return renderPrice('NVDA',await this.service.nvda());}
+ @Get('nvda/json') nvdaJson(){return this.service.nvda();}
  @TextRoute('stock/:symbol') async stock(@Param('symbol') symbol:string){
    return renderPrice(symbol.toUpperCase(),await this.stockJson(symbol));
  }
  @Get('stock/:symbol/json') stockJson(@Param('symbol') symbol:string){
    switch(symbol.toUpperCase()){
+     case 'NVDA':return this.service.nvda();
      case 'BTC-USD':return this.btcJson();
      case 'XAUUSD':return this.spotJson();
      default:return this.service.quote(symbol);
@@ -149,4 +174,4 @@ class FinanceController {
  @Get('health') health(){return {status:'ok'};}
 }
 @Module({controllers:[FinanceController],providers:[FinanceService]}) class AppModule{}
-async function bootstrap(){const app=await NestFactory.create(AppModule);app.enableCors({origin:process.env.CORS_ORIGIN?.split(',')??'*',methods:['GET']});SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,new DocumentBuilder().setTitle('Finance API').setDescription('Price and history routes show Thai text. Append /json for structured data. /api/gold returns futures. /api/gold/spot returns XAUUSD. Gold API provides spot and backup BTC prices. Yahoo provides futures, stocks and history. Missing statistics are null.').setVersion('3.0').build()));await app.listen(Number(process.env.PORT??3000),'0.0.0.0');} bootstrap();
+async function bootstrap(){const app=await NestFactory.create(AppModule);app.enableCors({origin:process.env.CORS_ORIGIN?.split(',')??'*',methods:['GET']});SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,new DocumentBuilder().setTitle('Finance API').setDescription('Price and history routes show Thai text. Append /json for structured data. /api/gold returns futures. /api/gold/spot returns XAUUSD. Gold API provides spot and backup BTC prices. NVDA includes extended hours via Robinhood with Yahoo regular-session fallback. Yahoo provides futures, stocks and history. Missing statistics are null.').setVersion('3.0').build()));await app.listen(Number(process.env.PORT??3000),'0.0.0.0');} bootstrap();
