@@ -1,7 +1,7 @@
 import 'reflect-metadata';
-import { Module, Controller, Get, Header, Param, Injectable, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { applyDecorators, Catch, HttpException, ArgumentsHost, UseFilters, Module, Controller, Get, Header, Param, Injectable, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { ApiOperation, SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 type ChartMeta = {symbol:string;regularMarketPrice?:number;currency?:string;regularMarketDayHigh?:number;regularMarketDayLow?:number;regularMarketTime?:number;chartPreviousClose?:number;previousClose?:number};
 type ChartResult = {meta:ChartMeta;timestamp?:number[];indicators?:{quote?:Array<{open?:Array<number|null>;high?:Array<number|null>;low?:Array<number|null>;close?:Array<number|null>;volume?:Array<number|null>}>}};
 
@@ -64,38 +64,92 @@ class FinanceService {
   history(raw:string) {
     const symbol=this.validate(raw);
     return this.cached('h:'+symbol,300000,async()=>{
-      const data=await this.chart(symbol,'1mo','1d');
+      let data:ChartResult;
+      try { data=await this.chart(symbol,'1mo','1d'); }
+      catch (error) {
+        if(symbol!=='BTC-USD' && symbol!=='ETH-USD') throw error;
+        const res=await fetch('https://api.exchange.coinbase.com/products/'+symbol+'/candles?granularity=86400',{signal:AbortSignal.timeout(12000)});
+        if(!res.ok) throw error;
+        const bars=await res.json() as number[][];
+        const quotes=bars.filter(b=>b.length>=6 && b.every(Number.isFinite) && (b[0]+86400)*1000<=Date.now())
+          .sort((a,b)=>a[0]-b[0]).slice(-30).map(([t,low,high,open,close,volume])=>({date:new Date(t*1000).toISOString(),open,high,low,close,volume}));
+        if(!quotes.length) throw error;
+        return {symbol,interval:'1d',quotes,source:'Coinbase Exchange'};
+      }
       const q=data.indicators?.quote?.[0];
       const quotes=(data.timestamp??[]).map((t,i)=>({date:new Date(t*1000).toISOString(),open:q?.open?.[i]??null,high:q?.high?.[i]??null,low:q?.low?.[i]??null,close:q?.close?.[i]??null,volume:q?.volume?.[i]??null}));
       return {symbol,interval:'1d',quotes};
     });
   }
 }
+type Price = { price:number; currency:string|null; updatedAt:string|null };
+type HistoryData = {symbol:string;quotes:Array<{date:string;close:number|null}>};
+const bangkok = {timeZone:'Asia/Bangkok'};
+function money(n:number) {
+  return n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+}
+function renderPrice(name:string, data:unknown) {
+  const q=data as Price;
+  if(!Number.isFinite(q.price)) throw new ServiceUnavailableException();
+  const date=q.updatedAt ? new Date(q.updatedAt) : null;
+  let time=' (ไม่ระบุเวลาอัปเดต)';
+  let label='ตอนนี้ราคา';
+  if(date && Number.isFinite(date.getTime())){
+    const day=date.toLocaleDateString('en-GB',bangkok);
+    const today=day===new Date().toLocaleDateString('en-GB',bangkok);
+    if(!today) label='ราคาล่าสุด';
+    time=(today?'':' วันที่ '+day)+' ตอน '+date.toLocaleTimeString('en-GB',bangkok)+' น. (เวลาไทย)';
+  }
+  return name+' '+label+' '+money(q.price)+(q.currency?' '+q.currency:'')+time;
+}
+
+@Catch(HttpException)
+class TextError {
+  catch(err:HttpException,host:ArgumentsHost){
+    const status=err.getStatus();
+    host.switchToHttp().getResponse().status(status).type('text/plain').send(
+      status===400?'สัญลักษณ์ไม่ถูกต้อง':'ยังดึงราคาไม่ได้ กรุณาลองใหม่ภายหลัง');
+  }
+}
+function TextRoute(path:string|string[]){
+  return applyDecorators(Get(path),UseFilters(TextError),Header('Content-Type','text/plain; charset=utf-8'),Header('Cache-Control','no-store'));
+}
+
 @Controller('api')
 class FinanceController {
  constructor(private readonly service:FinanceService){}
- @ApiOperation({summary:'Gold spot (XAUUSD), USD per troy ounce. Use /api/gold/futures for GC=F.'})
- @Get('gold/spot') spot(){return this.service.market('XAU');}
- @ApiOperation({summary:'Gold futures (GC=F) from Yahoo Finance'})
- @Get(['gold','gold/futures']) futures(){return this.service.quote('GC=F');}
- @Get('btc')
- @Header('Content-Type','text/plain; charset=utf-8')
- @Header('Cache-Control','no-store')
- @ApiOperation({summary:'BTC/USD in Thai with Bangkok quote time. For JSON use /api/btc/json.'})
- async btc(){
-   const q=await this.btcJson() as {price:number;updatedAt:string|null};
-   if(!Number.isFinite(q.price)) throw new ServiceUnavailableException('BTC price unavailable');
-   const price=q.price.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-   const time=q.updatedAt && Number.isFinite(Date.parse(q.updatedAt))
-     ? ' ตอน '+new Date(q.updatedAt).toLocaleTimeString('en-GB',{timeZone:'Asia/Bangkok',hour12:false})+' น. (เวลาไทย)'
-     : ' (ไม่ระบุเวลาอัปเดต)';
-   return 'BTC ตอนนี้ราคา '+price+' USD'+time;
- }
+ @TextRoute('gold/spot') async spot(){return renderPrice('ทองคำ Spot (XAUUSD)',await this.spotJson());}
+ @Get('gold/spot/json') spotJson(){return this.service.market('XAU');}
+
+ @TextRoute(['gold','gold/futures']) async futures(){return renderPrice('ทองคำ Futures (GC=F)',await this.futuresJson());}
+ @Get(['gold/json','gold/futures/json']) futuresJson(){return this.service.quote('GC=F');}
+
+ @TextRoute('btc') async btc(){return renderPrice('BTC',await this.btcJson());}
  @Get('btc/json') btcJson(){return this.service.quote('BTC-USD').catch(()=>this.service.market('BTC'));}
- @Get('eth') eth(){return this.service.quote('ETH-USD').catch(()=>this.service.market('ETH'));}
- @Get('stock/:symbol') stock(@Param('symbol') symbol:string){return this.service.quote(symbol);}
- @Get('history/:symbol') history(@Param('symbol') symbol:string){return this.service.history(symbol);}
+ @TextRoute('eth') async eth(){return renderPrice('ETH',await this.ethJson());}
+ @Get('eth/json') ethJson(){return this.service.quote('ETH-USD').catch(()=>this.service.market('ETH'));}
+
+ @TextRoute('stock/:symbol') async stock(@Param('symbol') symbol:string){
+   return renderPrice(symbol.toUpperCase(),await this.stockJson(symbol));
+ }
+ @Get('stock/:symbol/json') stockJson(@Param('symbol') symbol:string){
+   switch(symbol.toUpperCase()){
+     case 'BTC-USD':return this.btcJson();
+     case 'ETH-USD':return this.ethJson();
+     case 'XAUUSD':return this.spotJson();
+     default:return this.service.quote(symbol);
+   }
+ }
+
+ @TextRoute('history/:symbol') async history(@Param('symbol') symbol:string){
+   const data=await this.historyJson(symbol) as HistoryData;
+   const lines=data.quotes.filter(q=>Number.isFinite(q.close)).reverse().map(q=>
+     new Date(q.date).toLocaleDateString('en-GB',bangkok)+' '+data.symbol+' ราคา '+money(q.close!));
+   if(!lines.length) throw new ServiceUnavailableException();
+   return lines.join('\n');
+ }
+ @Get('history/:symbol/json') historyJson(@Param('symbol') symbol:string){return this.service.history(symbol);}
  @Get('health') health(){return {status:'ok'};}
 }
 @Module({controllers:[FinanceController],providers:[FinanceService]}) class AppModule{}
-async function bootstrap(){const app=await NestFactory.create(AppModule);app.enableCors({origin:process.env.CORS_ORIGIN?.split(',')??'*',methods:['GET']});SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,new DocumentBuilder().setTitle('Finance API').setDescription('/api/gold returns futures. /api/gold/spot returns XAUUSD. Gold API provides spot and backup crypto prices. Yahoo provides futures, stocks and history. Missing statistics are null.').setVersion('2.0').build()));await app.listen(Number(process.env.PORT??3000),'0.0.0.0');} bootstrap();
+async function bootstrap(){const app=await NestFactory.create(AppModule);app.enableCors({origin:process.env.CORS_ORIGIN?.split(',')??'*',methods:['GET']});SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,new DocumentBuilder().setTitle('Finance API').setDescription('Price and history routes show Thai text. Append /json for structured data. /api/gold returns futures. /api/gold/spot returns XAUUSD. Gold API provides spot and backup crypto prices. Yahoo provides futures, stocks and history. Missing statistics are null.').setVersion('3.0').build()));await app.listen(Number(process.env.PORT??3000),'0.0.0.0');} bootstrap();
