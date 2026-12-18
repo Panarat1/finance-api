@@ -8,6 +8,7 @@ const requestHeaders = {
 
 // รูปแบบข้อมูลที่ใช้จาก Yahoo Finance
 type ChartMeta = {
+  symbol?: string;
   regularMarketPrice?: number;
   currency?: string;
   regularMarketTime?: number;
@@ -41,7 +42,6 @@ export class FinanceService {
     try {
       return await this.quote(symbol);
     } catch (error) {
-      if (symbol === 'GC=F') return this.goldFutures();
       if (symbol === 'BTC-USD') return this.bitcoin();
       throw error;
     }
@@ -62,7 +62,10 @@ export class FinanceService {
     url.searchParams.set('range', range);
     url.searchParams.set('interval', interval);
     const response = await fetch(url, {
-      headers: requestHeaders,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'Mozilla/5.0 (compatible; FinanceAPI/1.0; +https://finance-api-5tw6.onrender.com/docs)',
+      },
       signal: AbortSignal.timeout(15000),
     });
     if (!response.ok) {
@@ -75,6 +78,8 @@ export class FinanceService {
     };
     const result = json.chart?.result?.[0];
     if (!result?.meta) throw new Error('Yahoo returned no market data');
+    if (symbol === 'GC=F' && (result.meta.symbol !== 'GC=F' || result.meta.currency !== 'USD'))
+      throw new Error('Unexpected gold contract');
     return result;
   }
 
@@ -84,27 +89,6 @@ export class FinanceService {
     if (/^(?:ETH|ETHEREUM)(?:$|-|USD|BTC|EUR|THB)/i.test(symbol))
       throw new BadRequestException('Unsupported symbol');
     return symbol.toUpperCase();
-  }
-
-  // ใช้สัญญาทองคำ COMEX จาก CNBC เมื่อ Yahoo ดึงราคาไม่ได้
-  private async goldFutures() {
-    const url = 'https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol' +
-      '?symbols=@GC.1&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=0&output=json';
-    const response = await fetch(url, {
-      headers: requestHeaders,
-      signal: AbortSignal.timeout(12000),
-    });
-    if (!response.ok) throw new Error('CNBC HTTP ' + response.status);
-    const data = await response.json();
-    const quote = data?.FormattedQuoteResult?.FormattedQuote?.[0];
-    if (quote?.symbol !== '@GC.1' || quote.subType !== 'Future' ||
-        quote.currencyCode !== 'USD' || !quote.last_time)
-      throw new Error('Unexpected gold contract');
-    const price = Number(String(quote.last).replaceAll(',', ''));
-    const updatedAt = new Date(quote.last_time);
-    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(updatedAt.getTime()))
-      throw new Error('Invalid futures quote');
-    return { price, currency: 'USD', updatedAt, name: 'Gold Futures (CNBC @GC.1)' };
   }
 
   private async bitcoin() {

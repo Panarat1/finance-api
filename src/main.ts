@@ -17,7 +17,7 @@ async function bootstrap() {
   // เปิด /docs เพื่อทดลองเรียก API ในเบราว์เซอร์
   const config = new DocumentBuilder()
     .setTitle('Finance API')
-    .setVersion('4.0.3')
+    .setVersion('4.0.4')
     .build();
   const docs = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('docs', app, docs);

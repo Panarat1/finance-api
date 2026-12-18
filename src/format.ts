@@ -1,6 +1,5 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 type Price = {
-  name?: string;
   price: number;
   currency: string | null;
   updatedAt: Date | null;
@@ -32,11 +31,11 @@ export function renderPrice(name: string, quote: Price) {
       date.toLocaleTimeString('en-GB', bangkok) +
       ' น. (เวลาไทย)';
   }
-  if (name === 'NVDA' || name.startsWith('Gold Futures') || quote.name) {
+  if (name === 'NVDA' || name.startsWith('Gold Futures')) {
     label = 'ราคาล่าสุด';
   }
   const currency = quote.currency ? ' ' + quote.currency : '';
-  return `${quote.name ?? name} ${label} ${money(quote.price)}${currency}${time}`;
+  return `${name} ${label} ${money(quote.price)}${currency}${time}`;
 }
 
 export function renderHistory(data: HistoryData) {
