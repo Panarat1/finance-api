@@ -1,4 +1,4 @@
-import { Controller, Get, Inject, Param } from '@nestjs/common';
+import { Controller, Get, Inject, Param, Redirect } from '@nestjs/common';
 import { FinanceService } from './finance.service.js';
 import { renderPrice, renderHistory } from './format.js';
 import { TextRoute } from './text-route.js';
@@ -25,14 +25,13 @@ export class FinanceController {
     return this.showPrice('BTC-USD', 'BTC');
   }
 
-  @TextRoute('gold/spot')
-  spot() {
-    return this.showPrice('XAUUSD', 'ทองคำ Spot (XAUUSD)');
-  }
+  @Get('gold/spot')
+  @Redirect('/api/gold/futures', 302)
+  legacyGold() {}
 
   @TextRoute(['gold', 'gold/futures'])
   futures() {
-    return this.showPrice('GC=F', 'ทองคำ Futures (GC=F)');
+    return this.showPrice('GC=F', 'Gold Futures (GC=F)');
   }
 
   @TextRoute('nvda')

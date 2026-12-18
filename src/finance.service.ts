@@ -31,7 +31,6 @@ export class FinanceService {
   }
 
   private async loadPrice(symbol: string) {
-    if (symbol === 'XAUUSD') return this.market('XAU');
     if (symbol === 'NVDA') {
       try {
         return await this.nvda();
@@ -42,8 +41,9 @@ export class FinanceService {
     try {
       return await this.quote(symbol);
     } catch (error) {
-      if (symbol !== 'BTC-USD') throw error;
-      return this.market('BTC');
+      if (symbol === 'GC=F') return this.goldFutures();
+      if (symbol === 'BTC-USD') return this.bitcoin();
+      throw error;
     }
   }
 
@@ -86,9 +86,29 @@ export class FinanceService {
     return symbol.toUpperCase();
   }
 
-  // ใช้ Gold API สำหรับทอง Spot และเป็นแหล่งสำรองของ Bitcoin
-  private async market(asset: 'XAU' | 'BTC') {
-    const response = await fetch('https://api.gold-api.com/price/' + asset, {
+  // ใช้สัญญาทองคำ COMEX จาก CNBC เมื่อ Yahoo ดึงราคาไม่ได้
+  private async goldFutures() {
+    const url = 'https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol' +
+      '?symbols=@GC.1&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=0&output=json';
+    const response = await fetch(url, {
+      headers: requestHeaders,
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) throw new Error('CNBC HTTP ' + response.status);
+    const data = await response.json();
+    const quote = data?.FormattedQuoteResult?.FormattedQuote?.[0];
+    if (quote?.symbol !== '@GC.1' || quote.subType !== 'Future' ||
+        quote.currencyCode !== 'USD' || !quote.last_time)
+      throw new Error('Unexpected gold contract');
+    const price = Number(String(quote.last).replaceAll(',', ''));
+    const updatedAt = new Date(quote.last_time);
+    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(updatedAt.getTime()))
+      throw new Error('Invalid futures quote');
+    return { price, currency: 'USD', updatedAt, name: 'Gold Futures (CNBC @GC.1)' };
+  }
+
+  private async bitcoin() {
+    const response = await fetch('https://api.gold-api.com/price/BTC', {
       signal: AbortSignal.timeout(18000),
       headers: requestHeaders,
     });
@@ -100,7 +120,7 @@ export class FinanceService {
       currency?: string;
     };
     if (
-      dataRow.symbol !== asset ||
+      dataRow.symbol !== 'BTC' ||
       (dataRow.currency && dataRow.currency !== 'USD') ||
       !Number.isFinite(dataRow.price) ||
       dataRow.price <= 0 ||
